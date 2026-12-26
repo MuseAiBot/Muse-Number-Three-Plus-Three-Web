@@ -19,24 +19,33 @@ main{flex:1;display:grid;gap:4px;padding:4px}iframe{width:100%;height:100%;borde
 <div id="strip"></div><main id="stage"></main><footer id="bottom"></footer>
 <script>
 const order=[3,2,1,4,5,6],modes=[['muse','Muse'],['surf','Surf Fed'],['gitfed','Git-fed'],['mail','Mail'],['social','Social']];
-const prefs=Object.assign({mode:'muse',slot:0,set:[3,2,1],slideOrder:[...order],slide:0},JSON.parse(localStorage.getItem('web-prefs')||'{}'));
+let saved={};try{saved=JSON.parse(localStorage.getItem('web-prefs')||'{}');}catch(e){}
+const prefs=Object.assign({mode:'muse',slot:0,set:[3,2,1],slideOrder:[...order],slide:0},saved);
+if(!['muse','surf','gitfed','mail','social','all','slide'].includes(prefs.mode))prefs.mode='muse';
+prefs.slot=Math.max(0,Math.min(5,prefs.slot|0));prefs.slide=Math.max(0,Math.min(3,+prefs.slide||0));
+const cleanSet=a=>{const out=[...new Set((Array.isArray(a)?a:[]).filter(n=>order.includes(n)))];for(const n of order)if(!out.includes(n))out.push(n);return out;};
+prefs.set=cleanSet(prefs.set).slice(0,3);prefs.slideOrder=cleanSet(prefs.slideOrder);
 let companion=false;
 const $=id=>document.getElementById(id);
 function save(){localStorage.setItem('web-prefs',JSON.stringify(prefs));render();}
 function frame(url){const f=document.createElement('iframe');f.src=url;f.allow='microphone; clipboard-read; clipboard-write';return f;}
-function museUrl(n){return companion?('http://127.0.0.1:4317/slot/'+n):'https://muse.ai';}
+function launchCard(n){const d=document.createElement('div');d.className='notice';
+ d.innerHTML='<h2>Muse Number '+n+'</h2><p>Opens in its own isolated browser profile, login stays separate.</p>';
+ const b=document.createElement('button');b.textContent='Launch Muse Number '+n;
+ b.onclick=()=>fetch('http://127.0.0.1:4317/launch/'+n,{method:'POST'}).then(r=>r.json()).then(x=>$('status').textContent=x.error||('Muse Number '+n+' launched')).catch(()=>$('status').textContent='Companion not running. Start companion.py, then open http://127.0.0.1:4317/');
+ d.appendChild(b);return d;}
 function render(){
  $('modes').innerHTML='';modes.forEach(([id,label])=>{const b=document.createElement('button');b.textContent=label;b.className=prefs.mode===id?'on':'';b.onclick=()=>{prefs.mode=id;save();};$('modes').appendChild(b);});
  const stage=$('stage');stage.innerHTML='';stage.style.gridTemplateColumns='1fr';
  const strip=$('strip');strip.innerHTML='';strip.className='';
  if(prefs.mode==='muse'){
-  stage.appendChild(frame(museUrl(order[prefs.slot])));
+  stage.appendChild(launchCard(order[prefs.slot]));
  }else if(prefs.mode==='all'||prefs.mode==='slide'){
   strip.className='open';
   const list=prefs.mode==='all'?prefs.set:prefs.slideOrder;
   const visible=prefs.mode==='all'?list:list.slice(Math.round(prefs.slide),Math.round(prefs.slide)+3);
   stage.style.gridTemplateColumns='repeat(3,1fr)';
-  visible.forEach(n=>stage.appendChild(frame(museUrl(n))));
+  visible.forEach(n=>stage.appendChild(launchCard(n)));
   if(prefs.mode==='slide'){
    const range=document.createElement('input');range.type='range';range.min=0;range.max=3;range.step=1;range.value=prefs.slide;
    range.oninput=()=>{prefs.slide=+range.value;save();};strip.appendChild(range);
@@ -47,7 +56,10 @@ function render(){
    sel.onchange=()=>{const v=+sel.value,other=list.indexOf(v);list[other]=list[pos];list[pos]=v;save();};strip.appendChild(sel);});
  }else{
   const urls={surf:'https://www.google.com',gitfed:'https://www.fedpromptly.com',mail:'https://mail.google.com',social:'https://www.fedpromptly.com/social'};
-  stage.appendChild(frame(urls[prefs.mode]));
+  const d=document.createElement('div');d.className='notice';
+  d.innerHTML='<p>'+prefs.mode+' cannot be embedded in a web page, the site forbids framing. Open it in a tab instead.</p>';
+  const a=document.createElement('a');a.href=urls[prefs.mode];a.target='_blank';a.rel='noopener';a.textContent='Open '+prefs.mode+' in a new tab';a.style.color='var(--accent)';
+  d.appendChild(a);stage.appendChild(d);
  }
  const bottom=$('bottom');bottom.innerHTML='';
  order.forEach((n,i)=>{const b=document.createElement('button');b.className=prefs.mode==='muse'&&prefs.slot===i?'on':'';
@@ -58,7 +70,7 @@ function render(){
  [['all','All Muses'],['slide','Slide']].forEach(([id,label])=>{const b=document.createElement('button');b.textContent=label;b.className=prefs.mode===id?'on':'';
   b.onclick=()=>{prefs.mode=id;save();};bottom.appendChild(b);});
 }
-async function refreshAll(){document.querySelectorAll('iframe').forEach(f=>{f.src=f.src;});
+async function refreshAll(){
  try{await fetch('http://127.0.0.1:4317/refresh-all',{method:'POST'});}catch(e){}
  $('status').textContent='Refreshed all instances';}
 $('refresh-all').onclick=refreshAll;

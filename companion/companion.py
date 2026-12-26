@@ -1,68 +1,100 @@
 #!/usr/bin/env python3
-"""Local companion: holds 6 separate Muse sessions on the user's PC.
-Each slot gets its own browser profile folder, so logins stay separate.
-Stdlib only, no installs. Serves status/sleep/refresh on 127.0.0.1:4317.
-Prototype: slot pages open in the user's browser with a dedicated profile;
-the shell embeds what the browser allows. Login isolation is by profile dir.
+"""Local companion: launcher/control panel backend. Holds 6 separate Muse
+sessions as separate browser profile folders on the user's PC. Stdlib only.
+Serves the shell at http://127.0.0.1:4317/ so UI and API are same-origin.
 """
-import json, os, subprocess, sys
+import json, os, shutil, subprocess, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 SLOTS = [3, 2, 1, 4, 5, 6]
 BASE = Path.home() / ".muse-number-three-plus-three-web"
-sleeping = set()
+ROOT = Path(__file__).resolve().parent.parent
+procs = {}
 
 def profile_dir(n):
-    d = BASE / f"muse{n}"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    d = BASE / f"muse{n}"; d.mkdir(parents=True, exist_ok=True); return d
 
 def browser_cmd(n):
-    exe = os.environ.get("MUSE_WEB_BROWSER", "")
-    candidates = [exe] if exe else []
+    cands = [os.environ.get("MUSE_WEB_BROWSER", "")]
     if sys.platform == "win32":
-        candidates += [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                       r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
+        la = os.environ.get("LOCALAPPDATA", "")
+        cands += [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                  r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                  r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                  r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                  os.path.join(la, r"Google\Chrome\Application\chrome.exe") if la else ""]
     else:
-        candidates += ["microsoft-edge", "google-chrome", "chromium"]
-    for c in candidates:
-        if c and (os.path.exists(c) or subprocess.run(["which", c], capture_output=True).returncode == 0):
+        cands += ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"]
+    for c in cands:
+        if c and (os.path.exists(c) or shutil.which(c)):
             return [c, f"--user-data-dir={profile_dir(n)}", "--app=https://muse.ai"]
     return None
 
+def alive(n):
+    p = procs.get(n); return bool(p and p.poll() is None)
+
 class Handler(BaseHTTPRequestHandler):
-    def _json(self, obj, code=200):
-        body = json.dumps(obj).encode()
+    def _send(self, body, code=200, ctype="application/json"):
+        if isinstance(body, (dict, list)): body = json.dumps(body).encode()
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Type", ctype)
+        origin = self.headers.get("Origin", "")
+        if origin in ("http://127.0.0.1:4317", "https://museaibot.github.io"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.end_headers(); self.wfile.write(body)
+    def do_OPTIONS(self):
+        self.send_response(204)
+        origin = self.headers.get("Origin", "")
+        if origin in ("http://127.0.0.1:4317", "https://museaibot.github.io"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.end_headers()
+    def _slot(self, path, prefix):
+        try: n = int(path[len(prefix):])
+        except ValueError: return None
+        return n if n in SLOTS else None
     def do_GET(self):
-        if self.path == "/status":
-            self._json({"ok": True, "slots": SLOTS, "sleeping": sorted(sleeping),
-                        "loaded": len(SLOTS) - len(sleeping)})
-        elif self.path.startswith("/slot/"):
-            n = int(self.path.split("/")[-1])
-            if n not in SLOTS: return self._json({"error": "bad slot"}, 404)
-            sleeping.discard(n)
-            cmd = browser_cmd(n)
-            if cmd: subprocess.Popen(cmd)
-            self._json({"ok": True, "slot": n, "launched": bool(cmd),
-                        "profile": str(profile_dir(n))})
-        else:
-            self._json({"error": "not found"}, 404)
+        path = urlsplit(self.path).path
+        if path in ("/", "/index.html"):
+            f = ROOT / "docs" / "index.html"
+            return self._send(f.read_bytes(), ctype="text/html") if f.exists() else self._send({"error": "shell missing"}, 404)
+        if path == "/status":
+            return self._send({"ok": True, "slots": SLOTS,
+                               "loaded": sum(1 for n in SLOTS if alive(n)),
+                               "running": [n for n in SLOTS if alive(n)]})
+        return self._send({"error": "not found"}, 404)
     def do_POST(self):
-        if self.path.startswith("/sleep/"):
-            n = int(self.path.split("/")[-1])
-            sleeping.symmetric_difference_update({n})
-            self._json({"ok": True, "slot": n, "sleeping": n in sleeping})
-        elif self.path == "/refresh-all":
-            self._json({"ok": True, "refreshed": len(SLOTS) - len(sleeping)})
-        else:
-            self._json({"error": "not found"}, 404)
+        path = urlsplit(self.path).path
+        if path.startswith("/launch/"):
+            n = self._slot(path, "/launch/")
+            if n is None: return self._send({"error": "bad slot"}, 400)
+            if alive(n): return self._send({"ok": True, "slot": n, "already": True})
+            cmd = browser_cmd(n)
+            if not cmd: return self._send({"error": "no Edge or Chrome found"}, 500)
+            try: procs[n] = subprocess.Popen(cmd)
+            except OSError as e: return self._send({"error": str(e)}, 500)
+            return self._send({"ok": True, "slot": n, "launched": True})
+        if path.startswith("/sleep/"):
+            n = self._slot(path, "/sleep/")
+            if n is None: return self._send({"error": "bad slot"}, 400)
+            if alive(n): procs[n].terminate()
+            procs.pop(n, None)
+            return self._send({"ok": True, "slot": n, "sleeping": True})
+        if path == "/refresh-all":
+            count = 0
+            for n in SLOTS:
+                if alive(n):
+                    procs[n].terminate(); procs.pop(n, None)
+                    cmd = browser_cmd(n)
+                    if cmd: procs[n] = subprocess.Popen(cmd); count += 1
+            return self._send({"ok": True, "refreshed": count})
+        return self._send({"error": "not found"}, 404)
     def log_message(self, *args): pass
 
 if __name__ == "__main__":
-    print("Companion on http://127.0.0.1:4317, Ctrl+C to stop")
+    print("Open http://127.0.0.1:4317/  Ctrl+C to stop")
     HTTPServer(("127.0.0.1", 4317), Handler).serve_forever()
