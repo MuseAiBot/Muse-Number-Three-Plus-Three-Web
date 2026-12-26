@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, body, code=200, ctype="application/json"):
         if isinstance(body, (dict, list)): body = json.dumps(body).encode()
         self.send_response(code)
-        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Type", ctype); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
         origin = self.headers.get("Origin", "")
         if origin in ("http://127.0.0.1:4317", "https://museaibot.github.io"):
             self.send_header("Access-Control-Allow-Origin", origin)
@@ -68,6 +68,9 @@ class Handler(BaseHTTPRequestHandler):
                                "running": [n for n in SLOTS if alive(n)]})
         return self._send({"error": "not found"}, 404)
     def do_POST(self):
+        origin = self.headers.get("Origin", "")
+        if origin and origin not in ("http://127.0.0.1:4317", "http://localhost:4317", "https://museaibot.github.io"):
+            return self._send({"error": "origin not allowed"}, 403)
         path = urlsplit(self.path).path
         if path.startswith("/launch/"):
             n = self._slot(path, "/launch/")
@@ -86,12 +89,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"ok": True, "slot": n, "sleeping": True})
         if path == "/refresh-all":
             count = 0
+            errors = []
             for n in SLOTS:
                 if alive(n):
-                    procs[n].terminate(); procs.pop(n, None)
+                    procs[n].terminate()
+                    try: procs[n].wait(timeout=5)
+                    except Exception: pass
+                    procs.pop(n, None)
                     cmd = browser_cmd(n)
-                    if cmd: procs[n] = subprocess.Popen(cmd); count += 1
-            return self._send({"ok": True, "refreshed": count})
+                    if not cmd: errors.append(n); continue
+                    try: procs[n] = subprocess.Popen(cmd); count += 1
+                    except OSError: errors.append(n)
+            return self._send({"ok": not errors, "refreshed": count, "errors": errors})
         return self._send({"error": "not found"}, 404)
     def log_message(self, *args): pass
 

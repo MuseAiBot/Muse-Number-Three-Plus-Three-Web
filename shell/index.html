@@ -32,7 +32,7 @@ function frame(url){const f=document.createElement('iframe');f.src=url;f.allow='
 function launchCard(n){const d=document.createElement('div');d.className='notice';
  d.innerHTML='<h2>Muse Number '+n+'</h2><p>Opens in its own isolated browser profile, login stays separate.</p>';
  const b=document.createElement('button');b.textContent='Launch Muse Number '+n;
- b.onclick=()=>fetch('http://127.0.0.1:4317/launch/'+n,{method:'POST'}).then(r=>r.json()).then(x=>$('status').textContent=x.error||('Muse Number '+n+' launched')).catch(()=>$('status').textContent='Companion not running. Start companion.py, then open http://127.0.0.1:4317/');
+ b.onclick=()=>fetch('/launch/'+n,{method:'POST'}).then(r=>r.json()).then(x=>$('status').textContent=x.error||('Muse Number '+n+' launched')).catch(()=>$('status').textContent='Companion not running. Start companion.py, then open http://127.0.0.1:4317/');
  d.appendChild(b);return d;}
 function render(){
  $('modes').innerHTML='';modes.forEach(([id,label])=>{const b=document.createElement('button');b.textContent=label;b.className=prefs.mode===id?'on':'';b.onclick=()=>{prefs.mode=id;save();};$('modes').appendChild(b);});
@@ -65,7 +65,7 @@ function render(){
  order.forEach((n,i)=>{const b=document.createElement('button');b.className=prefs.mode==='muse'&&prefs.slot===i?'on':'';
   b.innerHTML='<span class="badge">'+n+'</span>Muse Number '+n;b.title='Right-click to sleep or wake via companion';
   b.onclick=()=>{prefs.slot=i;prefs.mode='muse';save();};
-  b.oncontextmenu=e=>{e.preventDefault();fetch('http://127.0.0.1:4317/sleep/'+n,{method:'POST'}).then(()=>$('status').textContent='Muse Number '+n+' sleep toggled').catch(()=>$('status').textContent='Companion not running');};
+  b.oncontextmenu=e=>{e.preventDefault();fetch('/sleep/'+n,{method:'POST'}).then(r=>r.json()).then(x=>$('status').textContent=x.error||('Muse Number '+n+' sleeping, closed')).catch(()=>$('status').textContent='Companion not running').catch(()=>$('status').textContent='Companion not running');};
   bottom.appendChild(b);});
  [['all','All Muses'],['slide','Slide']].forEach(([id,label])=>{const b=document.createElement('button');b.textContent=label;b.className=prefs.mode===id?'on':'';
   b.onclick=()=>{prefs.mode=id;save();};bottom.appendChild(b);});
@@ -76,7 +76,7 @@ async function refreshAll(){
 $('refresh-all').onclick=refreshAll;
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='r'){e.preventDefault();refreshAll();}
  if(e.ctrlKey&&/^[1-6]$/.test(e.key)){prefs.slot=order.indexOf(+e.key);prefs.mode='muse';save();}});
-fetch('http://127.0.0.1:4317/status').then(r=>r.json()).then(d=>{companion=true;$('status').textContent='Companion connected, '+d.loaded+' of 6 loaded';render();})
+fetch('/status').then(r=>r.json()).then(d=>{companion=true;$('status').textContent='Companion connected, '+d.loaded+' of 6 loaded';render();})
  .catch(()=>{$('status').textContent='Companion not running, shell only. Muse may refuse framing without it.';});
 render();
 </script></body></html>
